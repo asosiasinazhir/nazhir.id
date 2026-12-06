@@ -3,6 +3,7 @@ import Layout from '../layouts/Layout.astro';
 import { env } from 'cloudflare:workers';
 import { getDB } from '../db';
 import { getLucia } from '../auth';
+import ProfilLembagaCard from '../components/ProfilLembagaCard';
 import TransactionDashboard from '../components/TransactionDashboard';
 import AkuntansiDashboard from '../components/AkuntansiDashboard';
 
@@ -29,7 +30,7 @@ if (!user || !session) {
 }
 
 // Ambil profil Nazhir
-let nazhir = null;
+let nazhir: any = null;
 if (user.nazhirId) {
 	const [nazhirProfile] = await sql`
 		SELECT id, nama_lembaga, no_reg_bwi, alamat, telepon, status_verifikasi, created_at
@@ -79,13 +80,16 @@ const formatRupiah = (num: number) => {
 
 <Layout title="Dashboard Nazhir | Smart Nazhir Ecosystem 2030">
 	<!-- Header -->
-	<header class="w-full border-b border-slate-900 bg-slate-950/40 backdrop-blur-md sticky top-0 z-50">
-		<div class="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
-			<div class="flex items-center gap-2">
-				<div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-500 flex items-center justify-center">
-					<span class="font-extrabold text-slate-950 text-base">N</span>
-				</div>
-				<span class="font-bold text-lg text-white">nazhir<span class="text-emerald-400">.id</span></span>
+	<header class="w-full border-b border-slate-900 bg-slate-950/40 backdrop-blur-md sticky top-0 z-50 no-print">
+		<div class="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center gap-4">
+			<div class="flex items-center gap-4">
+				<a href="/" class="flex items-center gap-2">
+					<div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-500 flex items-center justify-center">
+						<span class="font-extrabold text-slate-950 text-base">N</span>
+					</div>
+					<span class="font-bold text-lg text-white">nazhir<span class="text-emerald-400">.id</span></span>
+				</a>
+				<a href="/nazhir" class="hidden sm:inline-block text-xs font-semibold text-slate-400 hover:text-emerald-400 transition">Direktori Nazhir</a>
 			</div>
 			
 			<div class="flex items-center gap-4">
@@ -106,14 +110,13 @@ const formatRupiah = (num: number) => {
 	<main class="w-full max-w-7xl mx-auto px-6 py-12 flex-1 space-y-8">
 		
 		<!-- Welcome Banner -->
-		<div class="p-8 rounded-2xl border border-slate-800/80 bg-gradient-to-br from-slate-900 to-slate-950/80 shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-6 relative overflow-hidden">
-			<!-- Banner decoration -->
+		<div class="p-8 rounded-2xl border border-slate-800/80 bg-gradient-to-br from-slate-900 to-slate-950/80 shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-6 relative overflow-hidden no-print">
 			<div class="absolute -right-10 -bottom-10 w-40 h-40 bg-emerald-500/5 rounded-full blur-2xl"></div>
 			
 			<div>
 				<h2 class="text-2xl font-bold text-white mb-2">Selamat Datang di Portal Nazhir</h2>
 				<p class="text-slate-400 text-sm max-w-xl">
-					Ini adalah panel pengelolaan aset dan pelaporan keuangan terpadu untuk Smart Nazhir Ecosystem 2030.
+					Ini adalah panel pengelolaan aset, pelaporan keuangan, dampak sosial, dan akuntansi PSAK 412 untuk Smart Nazhir Ecosystem 2030.
 				</p>
 			</div>
 			<div class="flex items-center gap-2 px-4 py-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl text-xs font-bold uppercase tracking-wider">
@@ -122,7 +125,7 @@ const formatRupiah = (num: number) => {
 		</div>
 
 		<!-- Statistics Grid -->
-		<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+		<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 no-print">
 			<div class="p-6 rounded-xl border border-slate-900 bg-slate-950/20 space-y-2">
 				<div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Aset Wakaf Terverifikasi</div>
 				<div class="text-2xl font-black text-white">{stats.totalAset} Unit</div>
@@ -142,54 +145,37 @@ const formatRupiah = (num: number) => {
 		</div>
 
 		<!-- Dashboard Grid -->
-		<div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+		<div class="grid grid-cols-1 lg:grid-cols-3 gap-8 no-print">
 			
 			<!-- Left: Profil Lembaga -->
-			<div class="lg:col-span-1 border border-slate-900 bg-slate-950/20 rounded-xl p-6 space-y-6">
-				<h3 class="text-lg font-bold text-white border-b border-slate-900 pb-3 flex items-center gap-2">
-					<svg class="w-5 h-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-					</svg>
-					Profil Lembaga
-				</h3>
-				{nazhir ? (
-					<div class="space-y-4 text-sm">
-						<div>
-							<div class="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Nama Lembaga</div>
-							<div class="text-slate-200 font-medium">{nazhir.nama_lembaga}</div>
-						</div>
-						<div>
-							<div class="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Nomor Registrasi BWI</div>
-							<div class="text-slate-200 font-mono">{nazhir.no_reg_bwi}</div>
-						</div>
-						<div>
-							<div class="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Alamat</div>
-							<div class="text-slate-400 leading-relaxed">{nazhir.alamat}</div>
-						</div>
-						{nazhir.telepon && (
-							<div>
-								<div class="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Telepon</div>
-								<div class="text-slate-200">{nazhir.telepon}</div>
-							</div>
-						)}
-					</div>
+			<div class="lg:col-span-1">
+				{user.role === 'NAZHIR' ? (
+					<ProfilLembagaCard client:load initialProfile={nazhir} />
 				) : (
-					<p class="text-slate-500 text-sm italic">Profil lembaga tidak ditemukan.</p>
+					<div class="border border-slate-900 bg-slate-950/20 rounded-xl p-6 space-y-4">
+						<h3 class="text-lg font-bold text-white border-b border-slate-900 pb-3">Peran Verifikasi ANI</h3>
+						<p class="text-sm text-slate-400 leading-relaxed">
+							Anda masuk sebagai <strong class="text-emerald-400">{user.role}</strong>. Gunakan antrean di samping untuk memverifikasi lembaga Nazhir, aset wakaf, laporan keuangan, dan jurnal akuntansi PSAK 412.
+						</p>
+						<a href="/nazhir" class="inline-block text-xs font-bold text-emerald-400 hover:underline">
+							Lihat Direktori Nazhir Publik ↗
+						</a>
+					</div>
 				)}
 			</div>
 
 			<!-- Right: Modul Transaksi & Quick Actions (React Island) -->
 			<div class="lg:col-span-2">
-				<TransactionDashboard client:load role={user.role} />
+				<TransactionDashboard client:load role={user.role} nazhirStatus={nazhir?.status_verifikasi} />
 			</div>
 		</div>
 
-		{user.role === 'NAZHIR' && <AkuntansiDashboard client:load role={user.role} />}
+		<AkuntansiDashboard client:load role={user.role} nazhirStatus={nazhir?.status_verifikasi} />
 
 	</main>
 
 	<!-- Footer -->
-	<footer class="w-full border-t border-slate-900 py-6 px-6 bg-slate-950/80 backdrop-blur-sm mt-12">
+	<footer class="w-full border-t border-slate-900 py-6 px-6 bg-slate-950/80 backdrop-blur-sm mt-12 no-print">
 		<div class="max-w-7xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-slate-500">
 			<p>© 2026 Asosiasi Nazhir Indonesia (ANI). Hak Cipta Dilindungi.</p>
 		</div>

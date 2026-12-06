@@ -50,3 +50,23 @@ html[data-theme="light"] .theme-select {
   background: rgba(255, 255, 255, .9) !important;
   color: #0f172a !important;
 }
+
+@media print {
+  header,
+  nav,
+  footer,
+  .theme-select,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .printable-report,
+  .printable-report * {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+}

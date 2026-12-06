@@ -1,15 +1,38 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { trpc } from '../trpc/client';
 
 type Tab = 'aset' | 'keuangan' | 'dampak' | 'nazhir';
 
-export default function TransactionDashboard({ role }: { role: string }) {
+interface RejectTarget {
+  id: string;
+  type: 'aset' | 'keuangan';
+  label: string;
+}
+
+export default function TransactionDashboard({ role, nazhirStatus }: { role: string; nazhirStatus?: string }) {
+  const isReviewer = role === 'ADMIN_ANI' || role === 'VERIFIKATOR';
+  const isVerifiedNazhir = role === 'NAZHIR' && nazhirStatus === 'VERIFIED';
+
   const [activeTab, setActiveTab] = useState<Tab>(role === 'NAZHIR' ? 'aset' : 'nazhir');
-  const [showModal, setShowModal] = useState<string | null>(null); // 'aset' | 'keuangan' | 'dampak' | null
+  const [showModal, setShowModal] = useState<'aset' | 'keuangan' | 'dampak' | null>(null);
+  const [editingAsetId, setEditingAsetId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<RejectTarget | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<any[]>([]);
+  const [pendingCounts, setPendingCounts] = useState<{ nazhir: number; aset: number; keuangan: number }>({
+    nazhir: 0,
+    aset: 0,
+    keuangan: 0,
+  });
 
-  // Form states
+  // Filter states
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sektorFilter, setSektorFilter] = useState('ALL');
+
+  // Form states - Aset
   const [tipeAset, setTipeAset] = useState<'TANAH' | 'BANGUNAN' | 'UANG' | 'SURAT_BERHARGA'>('TANAH');
   const [namaAset, setNamaAset] = useState('');
   const [nilaiEstimasi, setNilaiEstimasi] = useState('');
@@ -18,22 +41,40 @@ export default function TransactionDashboard({ role }: { role: string }) {
   const [alamatAset, setAlamatAset] = useState('');
   const [fileSertifikat, setFileSertifikat] = useState<File | null>(null);
 
+  // Form states - Keuangan
   const [periodeBulan, setPeriodeBulan] = useState(new Date().getMonth() + 1);
   const [periodeTahun, setPeriodeTahun] = useState(2026);
   const [totalPenerimaan, setTotalPenerimaan] = useState('');
   const [totalPenyaluran, setTotalPenyaluran] = useState('');
   const [filePdf, setFilePdf] = useState<File | null>(null);
 
+  // Form states - Dampak
   const [namaProgram, setNamaProgram] = useState('');
   const [jumlahPenerima, setJumlahPenerima] = useState('');
   const [sektorDampak, setSektorDampak] = useState<'PENDIDIKAN' | 'KESEHATAN' | 'EKONOMI' | 'SOSIAL'>('PENDIDIKAN');
   const [deskripsiDampak, setDeskripsiDampak] = useState('');
 
-  // UI States
+  // UI feedback states
   const [uploadProgress, setUploadProgress] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Load Data
+  const fetchPendingCounts = async () => {
+    if (!isReviewer) return;
+    try {
+      const [nList, aList, kList] = await Promise.all([
+        trpc.nazhir.listNazhir.query(),
+        trpc.aset.getAsetList.query(),
+        trpc.keuangan.getLaporanList.query(),
+      ]);
+      setPendingCounts({
+        nazhir: (nList as any[]).filter((x) => x.status_verifikasi === 'PENDING').length,
+        aset: (aList as any[]).filter((x) => x.status_approval === 'SUBMITTED').length,
+        keuangan: (kList as any[]).filter((x) => x.status_approval === 'SUBMITTED').length,
+      });
+    } catch (_) {}
+  };
+
   const fetchData = async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -51,6 +92,9 @@ export default function TransactionDashboard({ role }: { role: string }) {
         const res = await trpc.nazhir.listNazhir.query();
         setData(res);
       }
+      if (isReviewer) {
+        fetchPendingCounts();
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal memuat data.');
     } finally {
@@ -59,10 +103,40 @@ export default function TransactionDashboard({ role }: { role: string }) {
   };
 
   useEffect(() => {
+    setSearchQuery('');
+    setStatusFilter('ALL');
+    setSektorFilter('ALL');
     fetchData();
   }, [activeTab]);
 
-  // Form Upload Helper
+  const filteredData = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return data.filter((item) => {
+      if (activeTab === 'aset' && statusFilter !== 'ALL' && item.status_approval !== statusFilter) return false;
+      if (activeTab === 'keuangan' && statusFilter !== 'ALL' && item.status_approval !== statusFilter) return false;
+      if (activeTab === 'nazhir' && statusFilter !== 'ALL' && item.status_verifikasi !== statusFilter) return false;
+      if (activeTab === 'dampak' && sektorFilter !== 'ALL' && item.sektor_dampak !== sektorFilter) return false;
+
+      if (!q) return true;
+      const haystack = [
+        item.nama_lembaga,
+        item.no_reg_bwi,
+        item.alamat,
+        item.nama_aset,
+        item.tipe_aset,
+        item.alamat_aset,
+        item.nama_program,
+        item.deskripsi_dampak,
+        item.sektor_dampak,
+        item.periode_bulan && item.periode_tahun ? `${item.periode_bulan}/${item.periode_tahun}` : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [data, activeTab, searchQuery, statusFilter, sektorFilter]);
+
   const uploadFile = async (file: File): Promise<string> => {
     setUploadProgress(true);
     try {
@@ -84,18 +158,67 @@ export default function TransactionDashboard({ role }: { role: string }) {
     }
   };
 
-  // Submissions
-  const handleAddAset = async (e: React.FormEvent) => {
+  const resetAsetForm = () => {
+    setEditingAsetId(null);
+    setTipeAset('TANAH');
+    setNamaAset('');
+    setNilaiEstimasi('');
+    setLuasTanah('');
+    setLuasBangunan('');
+    setAlamatAset('');
+    setFileSertifikat(null);
+  };
+
+  const openCreateModal = () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    if (activeTab === 'aset') {
+      resetAsetForm();
+    } else if (activeTab === 'keuangan') {
+      setTotalPenerimaan('');
+      setTotalPenyaluran('');
+      setFilePdf(null);
+    }
+    if (activeTab !== 'nazhir') setShowModal(activeTab);
+  };
+
+  const openEditAsetModal = (item: any) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setEditingAsetId(item.id);
+    setTipeAset(item.tipe_aset);
+    setNamaAset(item.nama_aset || '');
+    setNilaiEstimasi(String(item.nilai_estimasi ?? ''));
+    setLuasTanah(item.luas_tanah !== null && item.luas_tanah !== undefined ? String(item.luas_tanah) : '');
+    setLuasBangunan(item.luas_bangunan !== null && item.luas_bangunan !== undefined ? String(item.luas_bangunan) : '');
+    setAlamatAset(item.alamat_aset || '');
+    setFileSertifikat(null);
+    setShowModal('aset');
+  };
+
+  const openResubmitKeuanganModal = (item: any) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setPeriodeBulan(Number(item.periode_bulan));
+    setPeriodeTahun(Number(item.periode_tahun));
+    setTotalPenerimaan(String(item.total_penerimaan ?? ''));
+    setTotalPenyaluran(String(item.total_penyaluran ?? ''));
+    setFilePdf(null);
+    setShowModal('keuangan');
+  };
+
+  const handleSaveAset = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setSuccessMsg(null);
     setLoading(true);
     try {
-      let urlSertifikat = null;
+      let urlSertifikat: string | null = null;
       if (fileSertifikat) {
         urlSertifikat = await uploadFile(fileSertifikat);
       }
 
-      await trpc.aset.createAset.mutate({
+      const payload = {
         tipeAset,
         namaAset,
         nilaiEstimasi: parseFloat(nilaiEstimasi),
@@ -103,17 +226,19 @@ export default function TransactionDashboard({ role }: { role: string }) {
         luasBangunan: luasBangunan ? parseFloat(luasBangunan) : null,
         alamatAset: alamatAset || null,
         urlSertifikat,
-      });
+      };
+
+      if (editingAsetId) {
+        await trpc.aset.updateAset.mutate({ id: editingAsetId, ...payload });
+        setSuccessMsg('Data aset berhasil diperbarui sebagai DRAFT.');
+      } else {
+        await trpc.aset.createAset.mutate(payload);
+        setSuccessMsg('Aset baru berhasil disimpan sebagai DRAFT.');
+      }
 
       setShowModal(null);
-      // Reset form
-      setNamaAset('');
-      setNilaiEstimasi('');
-      setLuasTanah('');
-      setLuasBangunan('');
-      setAlamatAset('');
-      setFileSertifikat(null);
-      fetchData();
+      resetAsetForm();
+      await fetchData();
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal menyimpan aset.');
     } finally {
@@ -124,6 +249,7 @@ export default function TransactionDashboard({ role }: { role: string }) {
   const handleSendLaporan = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setSuccessMsg(null);
     setLoading(true);
     try {
       if (!filePdf) {
@@ -132,8 +258,8 @@ export default function TransactionDashboard({ role }: { role: string }) {
       const urlDokumenPdf = await uploadFile(filePdf);
 
       await trpc.keuangan.submitLaporan.mutate({
-        periodeBulan: parseInt(periodeBulan.toString()),
-        periodeTahun: parseInt(periodeTahun.toString()),
+        periodeBulan: parseInt(periodeBulan.toString(), 10),
+        periodeTahun: parseInt(periodeTahun.toString(), 10),
         totalPenerimaan: parseFloat(totalPenerimaan),
         totalPenyaluran: parseFloat(totalPenyaluran),
         urlDokumenPdf,
@@ -143,7 +269,8 @@ export default function TransactionDashboard({ role }: { role: string }) {
       setTotalPenerimaan('');
       setTotalPenyaluran('');
       setFilePdf(null);
-      fetchData();
+      setSuccessMsg('Laporan keuangan berhasil dikirim untuk verifikasi.');
+      await fetchData();
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal mengirim laporan.');
     } finally {
@@ -154,11 +281,12 @@ export default function TransactionDashboard({ role }: { role: string }) {
   const handleSendDampak = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setSuccessMsg(null);
     setLoading(true);
     try {
       await trpc.dampak.submitDampak.mutate({
         namaProgram,
-        jumlahPenerima: parseInt(jumlahPenerima),
+        jumlahPenerima: parseInt(jumlahPenerima, 10),
         sektorDampak,
         deskripsiDampak,
       });
@@ -167,7 +295,8 @@ export default function TransactionDashboard({ role }: { role: string }) {
       setNamaProgram('');
       setJumlahPenerima('');
       setDeskripsiDampak('');
-      fetchData();
+      setSuccessMsg('Laporan dampak sosial berhasil ditambahkan.');
+      await fetchData();
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal mengirim laporan dampak.');
     } finally {
@@ -176,45 +305,63 @@ export default function TransactionDashboard({ role }: { role: string }) {
   };
 
   const handleSubmitAset = async (id: string) => {
-    if (!confirm('Ajukan aset ini ke Admin ANI? Data akan masuk antrean verifikasi.')) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
     setLoading(true);
     try {
       await trpc.aset.submitAset.mutate({ id });
-      fetchData();
+      setSuccessMsg('Aset berhasil diajukan ke antrean verifikasi ANI.');
+      await fetchData();
     } catch (err: any) {
-      alert(err.message || 'Gagal mengajukan aset.');
+      setErrorMsg(err.message || 'Gagal mengajukan aset.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleApprove = async (id: string, type: 'aset' | 'keuangan', status: 'APPROVED' | 'REJECTED') => {
-    const reason = status === 'REJECTED' ? prompt('Masukkan catatan revisi / alasan penolakan:') : '';
-    if (status === 'REJECTED' && reason === null) return; // cancel
-
+  const handleApprove = async (id: string, type: 'aset' | 'keuangan', status: 'APPROVED' | 'REJECTED', reason?: string) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
     setLoading(true);
     try {
       if (type === 'aset') {
-        await trpc.aset.approveAset.mutate({ id, status, catatanRevisi: reason || undefined });
+        await trpc.aset.approveAset.mutate({ id, status, catatanRevisi: reason || null });
       } else {
-        await trpc.keuangan.approveLaporan.mutate({ id, status, catatanRevisi: reason || undefined });
+        await trpc.keuangan.approveLaporan.mutate({ id, status, catatanRevisi: reason || null });
       }
-      fetchData();
+      setSuccessMsg(`Pengajuan ${type === 'aset' ? 'aset' : 'laporan keuangan'} ditandai sebagai ${status}.`);
+      await fetchData();
     } catch (err: any) {
-      alert(err.message || 'Gagal mengubah status.');
+      setErrorMsg(err.message || 'Gagal mengubah status.');
     } finally {
       setLoading(false);
     }
   };
 
+  const handleConfirmReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    const trimmed = rejectReason.trim();
+    if (!trimmed) {
+      setErrorMsg('Catatan revisi wajib diisi saat menolak pengajuan.');
+      return;
+    }
+    const target = rejectTarget;
+    setRejectTarget(null);
+    setRejectReason('');
+    await handleApprove(target.id, target.type, 'REJECTED', trimmed);
+  };
+
   const handleVerifyNazhir = async (id: string, status: 'VERIFIED' | 'REJECTED') => {
-    if (!confirm(`Apakah Anda yakin ingin menandai lembaga ini sebagai ${status}?`)) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
     setLoading(true);
     try {
       await trpc.nazhir.verifyNazhir.mutate({ id, status });
-      fetchData();
+      setSuccessMsg(`Status lembaga Nazhir diperbarui menjadi ${status}.`);
+      await fetchData();
     } catch (err: any) {
-      alert(err.message || 'Gagal memverifikasi lembaga.');
+      setErrorMsg(err.message || 'Gagal memverifikasi lembaga.');
     } finally {
       setLoading(false);
     }
@@ -222,14 +369,16 @@ export default function TransactionDashboard({ role }: { role: string }) {
 
   const formatRupiah = (val: number | string) => {
     const num = typeof val === 'string' ? parseFloat(val) : val;
-    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(num);
+    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(num || 0);
   };
 
   const getStatusBadge = (status: string) => {
     const colors = {
       DRAFT: 'bg-slate-800 text-slate-400 border-slate-700/50',
+      PENDING: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
       SUBMITTED: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
       APPROVED: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+      VERIFIED: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
       REJECTED: 'bg-rose-500/10 text-rose-400 border-rose-500/20',
     };
     return (
@@ -242,32 +391,47 @@ export default function TransactionDashboard({ role }: { role: string }) {
   return (
     <div className="space-y-6">
       {/* Tab Selectors */}
-      <div className="flex border-b border-slate-900 pb-px gap-6">
-        {(role === 'ADMIN_ANI' || role === 'VERIFIKATOR') && (
+      <div className="flex flex-wrap border-b border-slate-900 pb-px gap-6">
+        {isReviewer && (
           <button
             onClick={() => setActiveTab('nazhir')}
-            className={`pb-4 text-sm font-semibold tracking-wide border-b-2 transition-all cursor-pointer ${
+            className={`pb-4 text-sm font-semibold tracking-wide border-b-2 transition-all cursor-pointer flex items-center gap-2 ${
               activeTab === 'nazhir' ? 'border-emerald-500 text-emerald-400 font-bold' : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            Daftar Nazhir
+            <span>Daftar Nazhir</span>
+            {pendingCounts.nazhir > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] font-black rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                {pendingCounts.nazhir}
+              </span>
+            )}
           </button>
         )}
         <button
           onClick={() => setActiveTab('aset')}
-          className={`pb-4 text-sm font-semibold tracking-wide border-b-2 transition-all cursor-pointer ${
+          className={`pb-4 text-sm font-semibold tracking-wide border-b-2 transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'aset' ? 'border-emerald-500 text-emerald-400 font-bold' : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          Aset Wakaf
+          <span>Aset Wakaf</span>
+          {isReviewer && pendingCounts.aset > 0 && (
+            <span className="px-1.5 py-0.5 text-[10px] font-black rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+              {pendingCounts.aset}
+            </span>
+          )}
         </button>
         <button
           onClick={() => setActiveTab('keuangan')}
-          className={`pb-4 text-sm font-semibold tracking-wide border-b-2 transition-all cursor-pointer ${
+          className={`pb-4 text-sm font-semibold tracking-wide border-b-2 transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'keuangan' ? 'border-emerald-500 text-emerald-400 font-bold' : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          Laporan Keuangan
+          <span>Laporan Keuangan</span>
+          {isReviewer && pendingCounts.keuangan > 0 && (
+            <span className="px-1.5 py-0.5 text-[10px] font-black rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+              {pendingCounts.keuangan}
+            </span>
+          )}
         </button>
         <button
           onClick={() => setActiveTab('dampak')}
@@ -280,24 +444,92 @@ export default function TransactionDashboard({ role }: { role: string }) {
       </div>
 
       {/* Action Header */}
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-4">
         <h3 className="text-lg font-bold text-white uppercase tracking-wider">
           Daftar {activeTab === 'aset' ? 'Aset Wakaf' : activeTab === 'keuangan' ? 'Laporan Keuangan' : activeTab === 'dampak' ? 'Laporan Dampak' : 'Nazhir Terdaftar'}
         </h3>
         {role === 'NAZHIR' && activeTab !== 'nazhir' && (
           <button
-            onClick={() => setShowModal(activeTab)}
-            className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold rounded-lg shadow transition duration-200 cursor-pointer"
+            onClick={openCreateModal}
+            disabled={!isVerifiedNazhir}
+            title={!isVerifiedNazhir ? 'Menunggu verifikasi Admin ANI' : undefined}
+            className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg shadow transition duration-200 cursor-pointer"
           >
             {activeTab === 'aset' ? '+ Tambah Aset' : activeTab === 'keuangan' ? '+ Kirim Laporan' : '+ Laporkan Dampak'}
           </button>
         )}
       </div>
 
-      {/* Error display */}
+      {/* Search & Status Filter Bar */}
+      <div className="flex flex-col sm:flex-row gap-3">
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Cari nama, lembaga, alamat, atau keterangan..."
+          className="flex-1 bg-slate-950/70 border border-slate-800 rounded-lg px-3.5 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+        />
+        {activeTab === 'nazhir' && (
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200"
+          >
+            <option value="ALL">Semua Status</option>
+            <option value="PENDING">PENDING</option>
+            <option value="VERIFIED">VERIFIED</option>
+            <option value="REJECTED">REJECTED</option>
+          </select>
+        )}
+        {activeTab === 'aset' && (
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200"
+          >
+            <option value="ALL">Semua Status</option>
+            <option value="DRAFT">DRAFT</option>
+            <option value="SUBMITTED">SUBMITTED</option>
+            <option value="APPROVED">APPROVED</option>
+            <option value="REJECTED">REJECTED</option>
+          </select>
+        )}
+        {activeTab === 'keuangan' && (
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200"
+          >
+            <option value="ALL">Semua Status</option>
+            <option value="SUBMITTED">SUBMITTED</option>
+            <option value="APPROVED">APPROVED</option>
+            <option value="REJECTED">REJECTED</option>
+          </select>
+        )}
+        {activeTab === 'dampak' && (
+          <select
+            value={sektorFilter}
+            onChange={(e) => setSektorFilter(e.target.value)}
+            className="bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200"
+          >
+            <option value="ALL">Semua Sektor</option>
+            <option value="PENDIDIKAN">PENDIDIKAN</option>
+            <option value="KESEHATAN">KESEHATAN</option>
+            <option value="EKONOMI">EKONOMI</option>
+            <option value="SOSIAL">SOSIAL</option>
+          </select>
+        )}
+      </div>
+
+      {/* Feedback banners */}
       {errorMsg && (
         <div className="p-4 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm flex gap-2">
           <span>⚠️ {errorMsg}</span>
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm flex gap-2">
+          <span>✓ {successMsg}</span>
         </div>
       )}
 
@@ -310,9 +542,9 @@ export default function TransactionDashboard({ role }: { role: string }) {
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
             </svg>
           </div>
-        ) : data.length === 0 ? (
+        ) : filteredData.length === 0 ? (
           <div className="text-center py-16 text-slate-500 text-sm italic">
-            Belum ada data yang dapat ditampilkan untuk modul ini.
+            Belum ada data yang sesuai filter untuk modul ini.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -326,8 +558,8 @@ export default function TransactionDashboard({ role }: { role: string }) {
                       <th className="p-4">Nama Aset</th>
                       <th className="p-4">Nilai Estimasi</th>
                       <th className="p-4">Status</th>
-                      <th className="p-4">Sertifikat</th>
-                      {role === 'ADMIN_ANI' && <th className="p-4 text-right">Aksi</th>}
+                      <th className="p-4">Sertifikat &amp; Aksi</th>
+                      {isReviewer && <th className="p-4 text-right">Review</th>}
                     </>
                   )}
                   {activeTab === 'keuangan' && (
@@ -337,8 +569,8 @@ export default function TransactionDashboard({ role }: { role: string }) {
                       <th className="p-4">Penerimaan</th>
                       <th className="p-4">Penyaluran</th>
                       <th className="p-4">Status</th>
-                      <th className="p-4">Unduh PDF</th>
-                      {role === 'ADMIN_ANI' && <th className="p-4 text-right">Aksi</th>}
+                      <th className="p-4">Dokumen</th>
+                      {isReviewer && <th className="p-4 text-right">Review</th>}
                     </>
                   )}
                   {activeTab === 'dampak' && (
@@ -354,15 +586,15 @@ export default function TransactionDashboard({ role }: { role: string }) {
                     <>
                       <th className="p-4">Nama Lembaga</th>
                       <th className="p-4">No. Reg BWI</th>
-                      <th className="p-4">Alamat & Telepon</th>
+                      <th className="p-4">Alamat &amp; Telepon</th>
                       <th className="p-4">Status</th>
-                      {(role === 'ADMIN_ANI' || role === 'VERIFIKATOR') && <th className="p-4 text-right">Aksi</th>}
+                      {isReviewer && <th className="p-4 text-right">Aksi</th>}
                     </>
                   )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-900/50">
-                {data.map((item, idx) => (
+                {filteredData.map((item, idx) => (
                   <tr key={item.id || idx} className="hover:bg-slate-900/10 transition-colors">
                     {/* Nazhir Columns */}
                     {activeTab === 'nazhir' && (
@@ -374,7 +606,7 @@ export default function TransactionDashboard({ role }: { role: string }) {
                           {item.telepon && <div className="text-slate-500 mt-0.5">📞 {item.telepon}</div>}
                         </td>
                         <td className="p-4">{getStatusBadge(item.status_verifikasi)}</td>
-                        {(role === 'ADMIN_ANI' || role === 'VERIFIKATOR') && (
+                        {isReviewer && (
                           <td className="p-4 text-right space-x-2">
                             {item.status_verifikasi === 'PENDING' ? (
                               <>
@@ -408,7 +640,10 @@ export default function TransactionDashboard({ role }: { role: string }) {
                             {item.tipe_aset}
                           </span>
                         </td>
-                        <td className="p-4 text-slate-100 font-medium">{item.nama_aset}</td>
+                        <td className="p-4 text-slate-100 font-medium">
+                          <div>{item.nama_aset}</div>
+                          {item.alamat_aset && <div className="text-xs text-slate-500 mt-0.5">{item.alamat_aset}</div>}
+                        </td>
                         <td className="p-4 text-slate-200 font-semibold">{formatRupiah(item.nilai_estimasi)}</td>
                         <td className="p-4">
                           <div className="flex flex-col gap-1 items-start">
@@ -432,17 +667,25 @@ export default function TransactionDashboard({ role }: { role: string }) {
                             ) : (
                               <span className="text-slate-600 text-xs italic">Tidak ada</span>
                             )}
-                            {role === 'NAZHIR' && (item.status_approval === 'DRAFT' || item.status_approval === 'REJECTED') && (
-                              <button
-                                onClick={() => handleSubmitAset(item.id)}
-                                className="px-2 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-xs font-semibold cursor-pointer"
-                              >
-                                Ajukan
-                              </button>
+                            {isVerifiedNazhir && (item.status_approval === 'DRAFT' || item.status_approval === 'REJECTED') && (
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={() => openEditAsetModal(item)}
+                                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-xs font-semibold cursor-pointer"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  onClick={() => handleSubmitAset(item.id)}
+                                  className="px-2 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-xs font-semibold cursor-pointer"
+                                >
+                                  Ajukan
+                                </button>
+                              </div>
                             )}
                           </div>
                         </td>
-                        {role === 'ADMIN_ANI' && (
+                        {isReviewer && (
                           <td className="p-4 text-right space-x-2">
                             {item.status_approval === 'SUBMITTED' ? (
                               <>
@@ -453,7 +696,10 @@ export default function TransactionDashboard({ role }: { role: string }) {
                                   Approve
                                 </button>
                                 <button
-                                  onClick={() => handleApprove(item.id, 'aset', 'REJECTED')}
+                                  onClick={() => {
+                                    setRejectReason('');
+                                    setRejectTarget({ id: item.id, type: 'aset', label: item.nama_aset });
+                                  }}
                                   className="px-2 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-semibold cursor-pointer"
                                 >
                                   Reject
@@ -483,16 +729,26 @@ export default function TransactionDashboard({ role }: { role: string }) {
                           </div>
                         </td>
                         <td className="p-4">
-                          <a
-                            href={item.url_dokumen_pdf}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-emerald-400 hover:text-emerald-300 font-semibold inline-flex items-center gap-1 text-xs"
-                          >
-                            📄 Dokumen Laporan
-                          </a>
+                          <div className="flex flex-col gap-2 items-start">
+                            <a
+                              href={item.url_dokumen_pdf}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-emerald-400 hover:text-emerald-300 font-semibold inline-flex items-center gap-1 text-xs"
+                            >
+                              📄 Dokumen Laporan
+                            </a>
+                            {isVerifiedNazhir && item.status_approval === 'REJECTED' && (
+                              <button
+                                onClick={() => openResubmitKeuanganModal(item)}
+                                className="px-2 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-xs font-semibold cursor-pointer"
+                              >
+                                Kirim Ulang
+                              </button>
+                            )}
+                          </div>
                         </td>
-                        {role === 'ADMIN_ANI' && (
+                        {isReviewer && (
                           <td className="p-4 text-right space-x-2">
                             {item.status_approval === 'SUBMITTED' ? (
                               <>
@@ -503,7 +759,14 @@ export default function TransactionDashboard({ role }: { role: string }) {
                                   Approve
                                 </button>
                                 <button
-                                  onClick={() => handleApprove(item.id, 'keuangan', 'REJECTED')}
+                                  onClick={() => {
+                                    setRejectReason('');
+                                    setRejectTarget({
+                                      id: item.id,
+                                      type: 'keuangan',
+                                      label: `Laporan Bulan ${item.periode_bulan}/${item.periode_tahun}`,
+                                    });
+                                  }}
                                   className="px-2 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-semibold cursor-pointer"
                                 >
                                   Reject
@@ -522,7 +785,7 @@ export default function TransactionDashboard({ role }: { role: string }) {
                       <>
                         {role !== 'NAZHIR' && <td className="p-4 text-slate-300 font-semibold">{item.nama_lembaga}</td>}
                         <td className="p-4 text-slate-100 font-bold">{item.nama_program}</td>
-                        <td className="p-4 text-slate-200 font-medium">{item.jumlah_penerima.toLocaleString('id-ID')} jiwa</td>
+                        <td className="p-4 text-slate-200 font-medium">{Number(item.jumlah_penerima ?? 0).toLocaleString('id-ID')} jiwa</td>
                         <td className="p-4">
                           <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-bold uppercase">
                             {item.sektor_dampak}
@@ -539,12 +802,50 @@ export default function TransactionDashboard({ role }: { role: string }) {
         )}
       </div>
 
-      {/* Modal: Tambah Aset */}
+      {/* Modal: Tolak Pengajuan (inline replacement for window.prompt) */}
+      {rejectTarget && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <h4 className="text-lg font-bold text-white">Tolak Pengajuan</h4>
+            <p className="text-xs text-slate-400">
+              Berikan catatan revisi untuk <strong className="text-slate-200">{rejectTarget.label}</strong> agar Nazhir dapat memperbaiki datanya.
+            </p>
+            <form onSubmit={handleConfirmReject} className="space-y-4">
+              <textarea
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200 text-sm h-24 resize-none focus:outline-none focus:border-rose-500"
+                placeholder="Tuliskan alasan penolakan atau perbaikan yang diperlukan..."
+                required
+              />
+              <div className="flex gap-3">
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-lg text-sm cursor-pointer"
+                >
+                  Kirim Penolakan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRejectTarget(null)}
+                  className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-lg text-sm cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Tambah / Edit Aset */}
       {showModal === 'aset' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl relative">
-            <h4 className="text-lg font-bold text-white mb-6 uppercase tracking-wider">Registrasi Aset Wakaf Baru</h4>
-            <form onSubmit={handleAddAset} className="space-y-4">
+            <h4 className="text-lg font-bold text-white mb-6 uppercase tracking-wider">
+              {editingAsetId ? 'Edit Aset Wakaf' : 'Registrasi Aset Wakaf Baru'}
+            </h4>
+            <form onSubmit={handleSaveAset} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Tipe Aset</label>
                 <select
@@ -575,6 +876,7 @@ export default function TransactionDashboard({ role }: { role: string }) {
                 <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Nilai Estimasi Aset (IDR)</label>
                 <input
                   type="number"
+                  min="0"
                   value={nilaiEstimasi}
                   onChange={(e) => setNilaiEstimasi(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 placeholder-slate-700 focus:outline-none focus:border-emerald-500"
@@ -589,6 +891,8 @@ export default function TransactionDashboard({ role }: { role: string }) {
                     <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Luas Tanah (m²)</label>
                     <input
                       type="number"
+                      min="0"
+                      step="any"
                       value={luasTanah}
                       onChange={(e) => setLuasTanah(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 placeholder-slate-700 focus:outline-none"
@@ -598,6 +902,8 @@ export default function TransactionDashboard({ role }: { role: string }) {
                     <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Luas Bangunan (m²)</label>
                     <input
                       type="number"
+                      min="0"
+                      step="any"
                       value={luasBangunan}
                       onChange={(e) => setLuasBangunan(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 placeholder-slate-700 focus:outline-none"
@@ -617,7 +923,9 @@ export default function TransactionDashboard({ role }: { role: string }) {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Upload File Sertifikat (PDF/Gambar)</label>
+                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
+                  {editingAsetId ? 'Ganti File Sertifikat (Opsional)' : 'Upload File Sertifikat (PDF/Gambar)'}
+                </label>
                 <input
                   type="file"
                   onChange={(e) => setFileSertifikat(e.target.files ? e.target.files[0] : null)}
@@ -632,10 +940,13 @@ export default function TransactionDashboard({ role }: { role: string }) {
                   disabled={loading || uploadProgress}
                   className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-lg text-sm shadow transition cursor-pointer"
                 >
-                  {loading ? 'Menyimpan...' : 'Simpan Aset'}
+                  {loading ? 'Menyimpan...' : editingAsetId ? 'Simpan Perubahan' : 'Simpan Aset'}
                 </button>
                 <button
-                  onClick={() => setShowModal(null)}
+                  onClick={() => {
+                    setShowModal(null);
+                    resetAsetForm();
+                  }}
                   type="button"
                   className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-lg text-sm transition cursor-pointer"
                 >
@@ -658,7 +969,7 @@ export default function TransactionDashboard({ role }: { role: string }) {
                   <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Periode Bulan</label>
                   <select
                     value={periodeBulan}
-                    onChange={(e) => setPeriodeBulan(parseInt(e.target.value))}
+                    onChange={(e) => setPeriodeBulan(parseInt(e.target.value, 10))}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none"
                   >
                     {Array.from({ length: 12 }, (_, i) => (
@@ -670,8 +981,10 @@ export default function TransactionDashboard({ role }: { role: string }) {
                   <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Tahun</label>
                   <input
                     type="number"
+                    min="2020"
+                    max="2100"
                     value={periodeTahun}
-                    onChange={(e) => setPeriodeTahun(parseInt(e.target.value))}
+                    onChange={(e) => setPeriodeTahun(parseInt(e.target.value, 10))}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200"
                     required
                   />
@@ -682,6 +995,7 @@ export default function TransactionDashboard({ role }: { role: string }) {
                 <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Total Penerimaan Bulan Ini (IDR)</label>
                 <input
                   type="number"
+                  min="0"
                   value={totalPenerimaan}
                   onChange={(e) => setTotalPenerimaan(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200"
@@ -694,6 +1008,7 @@ export default function TransactionDashboard({ role }: { role: string }) {
                 <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Total Penyaluran Bulan Ini (IDR)</label>
                 <input
                   type="number"
+                  min="0"
                   value={totalPenyaluran}
                   onChange={(e) => setTotalPenyaluran(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200"
@@ -757,6 +1072,7 @@ export default function TransactionDashboard({ role }: { role: string }) {
                   <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Jumlah Penerima Manfaat</label>
                   <input
                     type="number"
+                    min="0"
                     value={jumlahPenerima}
                     onChange={(e) => setJumlahPenerima(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200"

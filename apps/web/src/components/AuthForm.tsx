@@ -30,10 +30,10 @@ export default function AuthForm() {
     try {
       const response = await trpc.auth.login.mutate({ email, password });
       if (response.success) {
-        setSuccessMsg('Login berhasil! Mengalihkan...');
+        setSuccessMsg('Login berhasil! Mengalihkan ke Dashboard...');
         setTimeout(() => {
-          window.location.reload();
-        }, 1000);
+          window.location.href = '/dashboard';
+        }, 500);
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'Email atau password salah.');
@@ -59,8 +59,8 @@ export default function AuthForm() {
       if (response.success) {
         setSuccessMsg('Registrasi berhasil! Mengalihkan ke Dashboard...');
         setTimeout(() => {
-          window.location.reload();
-        }, 1000);
+          window.location.href = '/dashboard';
+        }, 500);
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'Pendaftaran gagal. Pastikan data unik.');
@@ -145,6 +145,7 @@ export default function AuthForm() {
               onChange={(e) => setPassword(e.target.value)}
               className="w-full bg-slate-950/80 border border-slate-800 rounded-lg px-4 py-3 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/50 transition duration-200"
               placeholder="••••••••"
+              minLength={8}
               required
               disabled={loading}
             />
@@ -194,6 +195,7 @@ export default function AuthForm() {
               onChange={(e) => setPassword(e.target.value)}
               className="w-full bg-slate-950/80 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/50 transition duration-150"
               placeholder="••••••••"
+              minLength={8}
               required
               disabled={loading}
             />

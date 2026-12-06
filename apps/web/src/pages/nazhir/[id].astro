@@ -1,0 +1,201 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { env } from 'cloudflare:workers';
+import { getDB } from '../../db';
+
+const { id } = Astro.params;
+const fmt = new Intl.NumberFormat('id-ID');
+const rupiah = (value: number) =>
+  new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(value);
+
+let profile: any = null;
+let asetApproved: any[] = [];
+let dampakList: any[] = [];
+let summary = {
+  totalAset: 0,
+  nilaiAset: 0,
+  totalPenerimaan: 0,
+  totalPenyaluran: 0,
+  totalPenerimaManfaat: 0,
+};
+
+if (id) {
+  try {
+    const sql = getDB(env as any);
+    const [n] = await sql`
+      SELECT id, nama_lembaga, no_reg_bwi, alamat, telepon, status_verifikasi, created_at
+      FROM nazhir
+      WHERE id = ${id} AND status_verifikasi = 'VERIFIED'
+      LIMIT 1
+    `;
+    if (n) {
+      profile = n;
+      asetApproved = await sql`
+        SELECT id, tipe_aset, nama_aset, nilai_estimasi, luas_tanah, luas_bangunan, alamat_aset, created_at
+        FROM aset_wakaf
+        WHERE nazhir_id = ${id} AND status_approval = 'APPROVED'
+        ORDER BY created_at DESC
+      `;
+      const [keuanganStats] = await sql`
+        SELECT COALESCE(SUM(total_penerimaan), 0) AS total_penerimaan, COALESCE(SUM(total_penyaluran), 0) AS total_penyaluran
+        FROM laporan_keuangan
+        WHERE nazhir_id = ${id} AND status_approval = 'APPROVED'
+      `;
+      dampakList = await sql`
+        SELECT id, nama_program, jumlah_penerima, sektor_dampak, deskripsi_dampak, created_at
+        FROM laporan_dampak_sosial
+        WHERE nazhir_id = ${id}
+        ORDER BY created_at DESC
+      `;
+      summary = {
+        totalAset: asetApproved.length,
+        nilaiAset: asetApproved.reduce((s, a) => s + Number(a.nilai_estimasi ?? 0), 0),
+        totalPenerimaan: Number(keuanganStats?.total_penerimaan ?? 0),
+        totalPenyaluran: Number(keuanganStats?.total_penyaluran ?? 0),
+        totalPenerimaManfaat: dampakList.reduce((s, d) => s + Number(d.jumlah_penerima ?? 0), 0),
+      };
+    }
+  } catch (_) {
+    profile = null;
+  }
+}
+
+if (!profile) {
+  Astro.response.status = 404;
+}
+---
+
+<Layout
+  title={profile ? `${profile.nama_lembaga} | Profil Transparansi Nazhir` : 'Profil Tidak Ditemukan | nazhir.id'}
+  description={profile ? `Profil publik transparansi wakaf ${profile.nama_lembaga} (No. BWI ${profile.no_reg_bwi}).` : 'Profil Nazhir terverifikasi tidak ditemukan.'}
+>
+  <header class="w-full max-w-7xl mx-auto px-6 py-6 flex justify-between items-center gap-4 border-b border-slate-900">
+    <a href="/" class="flex items-center gap-3">
+      <img src="/logo-ani.png" alt="Logo Asosiasi Nazhir Indonesia" class="h-10 w-auto rounded-lg bg-white p-1" />
+      <span class="font-extrabold text-lg tracking-tight text-white">nazhir<span class="text-emerald-400">.id</span></span>
+    </a>
+    <nav class="flex items-center gap-4 text-sm">
+      <a href="/nazhir" class="text-emerald-400 hover:text-emerald-300 font-semibold transition">← Direktori Nazhir</a>
+      <a href="/dashboard" class="px-4 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 font-semibold hover:bg-slate-800 transition">Portal Dashboard</a>
+    </nav>
+  </header>
+
+  <main class="w-full max-w-7xl mx-auto px-6 py-12 flex-1 space-y-10">
+    {!profile ? (
+      <section class="p-12 rounded-2xl border border-slate-800 bg-slate-900/50 text-center space-y-4">
+        <h1 class="text-2xl font-black text-white">Profil Nazhir Tidak Ditemukan</h1>
+        <p class="text-sm text-slate-400 max-w-md mx-auto">
+          Lembaga Nazhir yang Anda cari tidak tersedia atau belum berstatus terverifikasi di Asosiasi Nazhir Indonesia.
+        </p>
+        <a href="/nazhir" class="inline-block px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
+          Kembali ke Direktori Nazhir
+        </a>
+      </section>
+    ) : (
+      <>
+        <section class="p-8 rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950/80 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <span class="px-3 py-1 text-xs font-bold uppercase tracking-wider rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+              Lembaga Terverifikasi ANI
+            </span>
+            <span class="text-xs font-mono text-slate-400">No. Reg BWI: {profile.no_reg_bwi}</span>
+          </div>
+          <h1 class="text-3xl sm:text-4xl font-black text-white">{profile.nama_lembaga}</h1>
+          <div class="text-sm text-slate-400 space-y-1">
+            <p>{profile.alamat}</p>
+            {profile.telepon && <p>Telepon: {profile.telepon}</p>}
+          </div>
+        </section>
+
+        <section class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="p-5 rounded-2xl border border-slate-800 bg-slate-900/60 space-y-1">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-500">Aset Disetujui</div>
+            <div class="text-2xl font-black text-white">{fmt.format(summary.totalAset)} Unit</div>
+          </div>
+          <div class="p-5 rounded-2xl border border-slate-800 bg-slate-900/60 space-y-1">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-500">Nilai Estimasi Aset</div>
+            <div class="text-2xl font-black text-emerald-400">{rupiah(summary.nilaiAset)}</div>
+          </div>
+          <div class="p-5 rounded-2xl border border-slate-800 bg-slate-900/60 space-y-1">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-500">Kas Masuk / Penyaluran</div>
+            <div class="text-lg font-black text-teal-400">{rupiah(summary.totalPenerimaan)}</div>
+            <div class="text-xs text-slate-400">Disalurkan: {rupiah(summary.totalPenyaluran)}</div>
+          </div>
+          <div class="p-5 rounded-2xl border border-slate-800 bg-slate-900/60 space-y-1">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-500">Penerima Manfaat</div>
+            <div class="text-2xl font-black text-white">{fmt.format(summary.totalPenerimaManfaat)} Jiwa</div>
+          </div>
+        </section>
+
+        <section class="space-y-4">
+          <h2 class="text-xl font-bold text-white">Daftar Aset Wakaf Terverifikasi</h2>
+          {asetApproved.length === 0 ? (
+            <div class="p-6 rounded-2xl border border-slate-800 bg-slate-900/40 text-sm text-slate-400 italic">
+              Belum ada aset wakaf berstatus disetujui yang dipublikasikan.
+            </div>
+          ) : (
+            <div class="border border-slate-800 rounded-2xl overflow-x-auto bg-slate-950/40">
+              <table class="w-full text-left text-sm border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-800 bg-slate-900/50 text-slate-400">
+                    <th class="p-4">Tipe</th>
+                    <th class="p-4">Nama Aset</th>
+                    <th class="p-4">Estimasi Nilai</th>
+                    <th class="p-4">Dimensi &amp; Lokasi</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-900">
+                  {asetApproved.map((aset) => (
+                    <tr>
+                      <td class="p-4">
+                        <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300">
+                          {aset.tipe_aset}
+                        </span>
+                      </td>
+                      <td class="p-4 font-semibold text-white">{aset.nama_aset}</td>
+                      <td class="p-4 font-semibold text-emerald-400">{rupiah(Number(aset.nilai_estimasi ?? 0))}</td>
+                      <td class="p-4 text-xs text-slate-400 space-y-1">
+                        {(aset.luas_tanah || aset.luas_bangunan) && (
+                          <div>
+                            {aset.luas_tanah ? `Tanah ${fmt.format(Number(aset.luas_tanah))} m²` : ''}
+                            {aset.luas_tanah && aset.luas_bangunan ? ' · ' : ''}
+                            {aset.luas_bangunan ? `Bangunan ${fmt.format(Number(aset.luas_bangunan))} m²` : ''}
+                          </div>
+                        )}
+                        {aset.alamat_aset && <div>{aset.alamat_aset}</div>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section class="space-y-4">
+          <h2 class="text-xl font-bold text-white">Program Dampak Sosial (Mauquf Alaih)</h2>
+          {dampakList.length === 0 ? (
+            <div class="p-6 rounded-2xl border border-slate-800 bg-slate-900/40 text-sm text-slate-400 italic">
+              Belum ada laporan program dampak sosial yang tercatat.
+            </div>
+          ) : (
+            <div class="grid md:grid-cols-2 gap-4">
+              {dampakList.map((d) => (
+                <div class="p-5 rounded-2xl border border-slate-800 bg-slate-900/50 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="px-2.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-bold uppercase">
+                      {d.sektor_dampak}
+                    </span>
+                    <span class="text-xs font-bold text-slate-200">{fmt.format(Number(d.jumlah_penerima ?? 0))} penerima manfaat</span>
+                  </div>
+                  <h3 class="text-base font-bold text-white">{d.nama_program}</h3>
+                  <p class="text-xs text-slate-400 leading-relaxed">{d.deskripsi_dampak}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </>
+    )}
+  </main>
+</Layout>
