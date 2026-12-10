@@ -131,6 +131,28 @@ export default function TutupBukuAuditPanel({
         </div>
       </div>
 
+      {/* waqf-chain Compatibility Callout */}
+      <div className="p-4 rounded-xl border border-emerald-500/25 bg-emerald-500/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-[11px] font-bold">
+              waqf-governance-anchor-v1
+            </span>
+            <span className="text-xs font-bold text-white">
+              Kompatibilitas Anchor Kriptografis waqf-chain
+            </span>
+          </div>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Jejak kunci periode &amp; audit akuntansi PSAK 412 ini selaras dengan kontrak{' '}
+            <code className="font-mono text-emerald-300">waqf-governance-anchor-v1</code> (rantai SHA-256,{' '}
+            <code className="font-mono text-emerald-300">sub_ledger_merkle_root</code>, batas hak kelola Nazhir &le; 10% UU No. 41/2004, dan subsidi penuh MDR 100%) untuk verifikasi publik di portal audit <strong className="text-white">waqf-chain</strong>.
+          </p>
+        </div>
+        <span className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-mono text-emerald-300 shrink-0 self-start sm:self-center">
+          SHA-256 Merkle Ready
+        </span>
+      </div>
+
       {/* Audit Trail */}
       <div className="rounded-xl border border-slate-800 overflow-x-auto">
         <div className="p-3 bg-slate-900/60 text-sm font-bold text-white">Audit Trail Aktivitas Akuntansi</div>
