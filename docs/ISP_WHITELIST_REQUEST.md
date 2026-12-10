@@ -46,3 +46,18 @@ Asosiasi Nazhir Indonesia (ANI)
 Email: asosiasinazhir@gmail.com
 
 Terima kasih.
+
+---
+
+## Diagnostic Addendum (2026-12-10)
+
+Pemeriksaan komparatif otomatis pada **2026-12-10** menggunakan `node scripts/verify-doh-vs-isp.mjs --json` memastikan bahwa domain produksi `nazhir.id` beroperasi normal pada infrastruktur Cloudflare, sedangkan kegagalan TLS di jaringan lokal dipicu murni oleh DNS filtering ISP (Indosat Ooredoo Hutchison / IOH):
+
+| Jalur Resolusi | Alamat IP | Sertifikat TLS (`SNI: nazhir.id`) | Status HTTPS &amp; Konten |
+| :--- | :--- | :--- | :--- |
+| **DNS ISP Lokal (IOH)** | `114.7.173.245`, `114.7.173.246` | **GAGAL (`ERR_TLS_CERT_ALTNAME_INVALID`)** — `CN=*.ioh.co.id`, `SAN: DNS:*.ioh.co.id, DNS:ioh.co.id`, penerbit `GlobalSign GCC R3 DV TLS CA 2020` | Intersep halaman filtering IOH |
+| **Cloudflare DoH (`cloudflare-dns.com`)** | `104.21.68.210`, `172.67.198.168` | **VALID (`authorized: true`)** — `CN=nazhir.id`, `SAN: DNS:nazhir.id, DNS:*.nazhir.id`, penerbit `Google Trust Services` (`WE1`) | **`HTTP 200 OK`** (`server: cloudflare`), melayani halaman utama `nazhir.id` lengkap dengan standar audit **`waqf-governance-anchor-v1`** &amp; referensi SROI **`1 : 4,11`** |
+
+**Tindak Lanjut yang Dimohonkan:**  
+Menghapus `nazhir.id` dan `www.nazhir.id` dari daftar blokir DNS filtering jaringan **Indosat Ooredoo Hutchison (`*.ioh.co.id`)** serta melakukan sinkronisasi ulang cache resolver ISP, karena asal layanan tidak mengalami gangguan sertifikat SSL maupun ketersediaan host.
+
